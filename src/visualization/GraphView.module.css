@@ -1,0 +1,12 @@
+.container {
+  overflow-x: auto;
+}
+.svg {
+  display: block;
+  margin: 0 auto;
+}
+.label {
+  font-size: 11px;
+  fill: #333;
+  font-weight: 500;
+}
