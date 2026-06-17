@@ -8,9 +8,7 @@ While Git simplifies collaboration, merge operations often introduce significant
 
 Most existing version control systems identify conflicts only after a merge attempt has been initiated. Consequently, developers often spend considerable time resolving conflicts that could potentially have been reduced through better merge planning. Furthermore, branch dependencies introduce additional constraints. For example, a feature branch may depend on another branch that implements a prerequisite module, meaning that merging branches in an arbitrary order may produce build failures or incomplete functionality.
 
-This project proposes **GitMergeSolver**, an intelligent merge planning system that models Git repositories as directed weighted graphs. Instead of performing merge operations directly, the system analyzes branch dependencies and estimated conflict levels to recommend an optimal merge sequence. By leveraging graph algorithms, the application aims to minimize merge conflicts while preserving dependency correctness.
-
-The proposed system is intended for software engineers, DevOps engineers, project maintainers, and open-source contributors who frequently manage repositories containing multiple active development branches. Besides serving as a practical software engineering tool, the project demonstrates how graph theory and algorithm design can solve real-world dependency optimization problems.
+GitMergeSolver models Git repositories as Directed Acyclic Graphs (DAGs), where vertices represent Git branches and directed edges represent dependency relationships. Instead of performing merge operations directly, the system analyzes branch dependencies and estimated conflict levels to recommend an optimal merge sequence. By leveraging graph algorithms, the application aims to minimize merge conflicts while preserving dependency correctness.
 
 ---
 
@@ -47,34 +45,28 @@ The merge planning process must satisfy the following constraints:
 
 ## 1.3 Formal Graph Model
 
-The Git repository is modeled as a directed weighted graph.
+The Git repository is modeled as a **Directed Acyclic Graph (DAG)**.
 
 Let
 
-$begin:math:display$
-G \= \(V\,E\)
-$end:math:display$
+```
+G = (V, E)
+```
 
 where:
 
-- $begin:math:text$V$end:math:text$ represents the set of Git branches.
-- $begin:math:text$E$end:math:text$ represents dependency relationships between branches.
+- **V** is the set of Git branches (vertices).
+- **E** is the set of directed dependency relationships (edges).
 
-Each directed edge
-
-$begin:math:display$
-\(u\,v\)
-$end:math:display$
-
-indicates that branch $begin:math:text$v$end:math:text$ depends on branch $begin:math:text$u$end:math:text$. Therefore, branch $begin:math:text$u$end:math:text$ must be merged before branch $begin:math:text$v$end:math:text$.
+A directed edge `(u, v)` indicates that branch `v` depends on branch `u`. Therefore, branch `u` must be merged before branch `v`.
 
 ### Vertex Definition
 
-Each vertex corresponds to a unique Git branch.
+Each vertex represents a unique Git branch.
 
 Example:
 
-```
+```text
 main
 feature-login
 feature-payment
@@ -91,7 +83,7 @@ Each directed edge represents a dependency relationship.
 
 Example:
 
-```
+```text
 bugfix-auth
       │
       ▼
@@ -102,27 +94,23 @@ This relationship indicates that the authentication module must be merged before
 
 ---
 
-### Edge Weight
+### Conflict Metadata
 
-Each dependency edge is assigned a conflict score representing the estimated difficulty of merging two related branches.
+Although the graph itself is unweighted, GitMergeSolver computes an estimated conflict score for evaluation purposes after generating a valid merge order.
 
-The conflict score is calculated using
+The conflict score is calculated using the following heuristic:
 
-$begin:math:display$
-w\(u\,v\)\=
-\\alpha F\+
-\\beta L\+
-\\gamma D
-$end:math:display$
+```text
+ConflictScore = 0.5F + 0.3L + 0.2D
+```
 
-where
+where:
 
-- $begin:math:text$F$end:math:text$ = number of overlapping modified files
-- $begin:math:text$L$end:math:text$ = number of overlapping modified lines
-- $begin:math:text$D$end:math:text$ = developer overlap factor
-- $begin:math:text$\\alpha\,\\beta\,\\gamma$end:math:text$ = configurable weighting coefficients
+- **F** = number of overlapping modified files
+- **L** = number of overlapping modified lines
+- **D** = developer overlap factor
 
-A larger edge weight indicates a greater probability of merge conflict.
+This score is **not used by either topological sorting algorithm**. Instead, it serves as an evaluation metric for comparing the resulting merge sequences.
 
 ---
 
@@ -130,7 +118,7 @@ A larger edge weight indicates a greater probability of merge conflict.
 
 Consider the following repository.
 
-```
+```text
 main
 ├── feature-auth
 ├── feature-payment
@@ -167,7 +155,9 @@ Auth --> Login
 Dashboard --> Report
 ```
 
-This graph allows dependency analysis using standard graph algorithms.
+Reading the arrows: each arrow means "must be merged before." For example, `main → feature-auth` means auth depends on main, so main must be merged first.
+
+This graph enables dependency analysis using topological sorting algorithms.
 
 ---
 
@@ -235,72 +225,73 @@ Additional outputs include
 
 ## 1.5 Algorithm Selection and Justification
 
-The project implements two algorithms that solve the same computational problem while emphasizing different optimization objectives.
+The project compares two classical graph algorithms that solve the same computational problem: generating a valid topological ordering of a Directed Acyclic Graph (DAG). Both algorithms receive the same repository graph as input and produce a dependency-valid merge sequence.
+
+---
 
 ### Algorithm A — Kahn's Topological Sort
 
-The first algorithm is Kahn's Topological Sorting Algorithm.
+Kahn's Algorithm generates a topological ordering by repeatedly selecting vertices whose in-degree is zero. These vertices have no unresolved dependencies and can therefore be merged safely.
 
-The algorithm repeatedly selects vertices with zero incoming edges, ensuring that every dependency is satisfied before a branch is merged. Since every branch enters and leaves the processing queue exactly once, the algorithm efficiently produces a valid merge order.
-
-Kahn's algorithm was selected because it guarantees dependency correctness for every Directed Acyclic Graph (DAG), making it highly suitable for modeling Git branch relationships.
+Each processed vertex is removed conceptually from the graph by decreasing the in-degree of its adjacent vertices. The process continues until every vertex has been processed.
 
 Expected complexity:
 
-$begin:math:display$
-O\(V\+E\)
-$end:math:display$
+```text
+Time  : O(V + E)
+Space : O(V + E)
+```
 
 Advantages
 
-- Guarantees valid merge order.
+- Guarantees a valid merge order.
 - Efficient for large repositories.
-- Simple implementation.
-- Detects dependency cycles.
+- Iterative implementation.
+- Simple cycle detection.
 
 Limitations
 
-- Does not consider conflict severity.
+- Requires maintaining an in-degree array.
 - Multiple valid merge orders may exist.
 
 ---
 
-### Algorithm B — Conflict-Aware Greedy Merge Planner
+### Algorithm B — DFS-Based Topological Sort
 
-The second algorithm extends the dependency-aware merge process by incorporating merge conflict estimates.
+The second algorithm generates a topological ordering using Depth First Search (DFS).
 
-Among all currently mergeable branches (those whose in-degree equals zero), the algorithm always selects the branch with the smallest conflict score. This strategy attempts to reduce future merge conflicts while preserving dependency correctness.
-
-Unlike the first algorithm, this approach utilizes a priority queue to dynamically rank candidate branches.
+The algorithm recursively explores every dependency before inserting the current branch into a stack. After all vertices have been visited, reversing the stack produces a valid merge sequence.
 
 Expected complexity:
 
-$begin:math:display$
-O\(\(V\+E\)\\log V\)
-$end:math:display$
+```text
+Time  : O(V + E)
+Space : O(V + E)
+```
 
 Advantages
 
-- Produces dependency-valid merge plans.
-- Attempts to reduce merge conflicts.
-- Better reflects practical software engineering workflows.
+- Simple recursive implementation.
+- Produces valid dependency-aware merge orders.
+- Does not require an in-degree array.
 
 Limitations
 
-- Slightly higher computational cost.
-- Conflict estimation depends on heuristic scoring.
+- Uses recursion, which increases stack memory usage.
+- Merge order depends on DFS traversal order.
 
 ---
 
 ### Expected Trade-Off
 
-| Property               | Topological Sort | Greedy Planner  |
-| ---------------------- | ---------------- | --------------- |
-| Dependency correctness | ✓                | ✓               |
-| Conflict optimization  | ✗                | ✓               |
-| Runtime                | Faster           | Slightly slower |
-| Memory usage           | Lower            | Slightly higher |
-| Practical usefulness   | Medium           | High            |
+| Property             | Kahn's Algorithm        | DFS Topological Sort       |
+| -------------------- | ----------------------- | -------------------------- |
+| Strategy             | Queue-based             | Recursive DFS              |
+| Time Complexity      | O(V + E)                | O(V + E)                   |
+| Space Complexity     | O(V + E)                | O(V + E)                   |
+| Deterministic Output | Yes (fixed queue order) | Depends on traversal order |
+| Cycle Detection      | In-degree analysis      | DFS traversal              |
+| Implementation       | Iterative               | Recursive                  |
 
 ---
 
@@ -314,20 +305,21 @@ The following structures are employed.
 | -------------- | --------------------------------------- |
 | Adjacency List | Stores graph connections efficiently    |
 | Queue          | Processing vertices in Kahn's Algorithm |
-| Priority Queue | Selecting minimum-conflict branch       |
+| Stack          | Stores DFS topological ordering         |
+| Boolean Array  | Tracks visited vertices during DFS      |
+| Integer Array  | Stores in-degree values                 |
 | HashMap        | Branch metadata lookup                  |
 | HashSet        | Fast file comparison                    |
-| Integer Array  | In-degree tracking                      |
 
-The adjacency list was selected instead of an adjacency matrix because Git repositories generally exhibit sparse dependency graphs. This representation requires only
+The adjacency list was selected instead of an adjacency matrix because Git dependency graphs are generally sparse. This representation requires only
 
-$begin:math:display$
-O\(V\+E\)
-$end:math:display$
+```text
+O(V + E)
+```
 
-memory, significantly reducing storage requirements for large repositories.
+memory while supporting efficient graph traversal.
 
-Similarly, the priority queue enables efficient retrieval of the lowest-conflict merge candidate while maintaining logarithmic insertion and deletion complexity.
+The queue is used by Kahn's Algorithm to process vertices with zero in-degree, whereas the stack and visited array support recursive traversal in DFS-Based Topological Sort.
 
 ---
 
@@ -346,15 +338,15 @@ C[Graph Builder]
 
 D1[Kahn Topological Sort]
 
-D2[Greedy Merge Planner]
+D2[DFS Topological Sort]
 
-E[Conflict Evaluation Engine]
+E[Merge Order Generator]
 
-F[Visualization]
+F[Conflict Evaluator]
 
-G[Benchmark Module]
+G[Visualization]
 
-H[Comparison Report]
+H[Benchmark Report]
 
 A --> B
 B --> C
@@ -366,13 +358,15 @@ D1 --> E
 D2 --> E
 
 E --> F
-E --> G
-G --> H
+F --> G
+F --> H
 ```
 
-The Repository Parser reads repository metadata and converts it into a graph representation. The Graph Builder constructs the adjacency list and computes in-degree values for every branch. Both algorithms operate on the same graph structure, ensuring fair comparison during benchmarking. The Conflict Evaluation Engine estimates merge conflicts and generates performance statistics. Finally, the Visualization and Benchmark modules present experimental results to users in both graphical and tabular formats.
+The Repository Parser reads repository metadata and converts it into a graph representation. The Graph Builder constructs the adjacency list and computes the in-degree of each branch. Both algorithms operate on the same graph, ensuring a fair comparison.
 
-The modular architecture also improves maintainability by separating repository parsing, graph processing, algorithm execution, benchmarking, and visualization into independent components.
+After either algorithm produces a valid merge order, the Merge Order Generator passes the result to the Conflict Evaluator, which computes an estimated conflict score for benchmarking purposes. Finally, the Visualization and Benchmark modules present algorithm performance, merge sequences, and repository structure.
+
+The modular architecture improves maintainability by separating graph construction, algorithm execution, evaluation, benchmarking, and visualization into independent components.
 
 # 2. Implementation
 
@@ -399,7 +393,7 @@ D[Dependency Graph]
 
 E1[Kahn Topological Sort]
 
-E2[Greedy Conflict-Aware Planner]
+E2[DFS Topological Sort]
 
 F[Performance Evaluator]
 
@@ -490,7 +484,7 @@ Contains all graph algorithms.
 Current implementations include
 
 - Kahn's Topological Sort
-- Greedy Conflict-Aware Planner
+- DFS-Based Topological Sort
 
 Future algorithms can easily be added without changing other modules.
 
@@ -531,33 +525,31 @@ GitMergeSolver/
 
 │   ├── algorithms/
 
-│   │      kahn.ts
-│   │      greedy.ts
+│   │      kahn.js
+│   │      dfs.js
 │   │
 │   ├── graph/
-│   │      graph.ts
-│   │      parser.ts
+│   │      graph.js
+│   │      parser.js
 │   │
 │   ├── benchmark/
-│   │      benchmark.ts
-│   │      generator.ts
+│   │      benchmark.js
+│   │      generator.js
 │   │
 │   ├── services/
-│   │      mergePlanner.ts
+│   │      mergePlanner.js
 │   │
 │   ├── visualization/
-│   │      graphView.tsx
+│   │      GraphView.jsx
 │   │
 │   ├── utils/
-│   │      timer.ts
-│   │      memory.ts
+│   │      timer.js
+│   │      memory.js
 │   │
 │   └── models/
-│          branch.ts
-│          repository.ts
+│          branch.js
+│          repository.js
 │
-├── datasets/
-├── docs/
 ├── public/
 └── README.md
 ```
@@ -679,47 +671,53 @@ In that case the repository contains circular dependencies that prevent automati
 
 # 2.6 Algorithm B Implementation
 
-## Greedy Conflict-Aware Merge Planner
+## DFS-Based Topological Sort
 
-Unlike Kahn's Algorithm, the Greedy Planner incorporates conflict estimation into branch selection.
+Algorithm B generates a dependency-valid merge sequence using Depth First Search.
 
-Among all currently mergeable branches
+The algorithm recursively explores every dependency chain to its deepest point before inserting vertices into the ordering. A vertex is only added to the result after all of its neighbors have been fully processed.
 
-```
-in-degree = 0
-```
+After all vertices have been visited, the ordering is reversed to produce a valid topological sequence.
 
-the algorithm always selects the branch with the smallest conflict score.
+Cycle Detection
 
-A priority queue maintains candidate branches.
-
-Priority
-
-```
-lowest conflict score
-```
+During traversal, the algorithm maintains an "in-stack" set tracking vertices currently being explored. If a vertex is encountered that is already in the stack, a cycle has been detected.
 
 Pseudo-code
 
 ```text
-Compute in-degree
+Mark all vertices as unvisited
 
-Insert every zero in-degree branch into priority queue
+For every unvisited vertex
 
-while queue not empty
+    call DFS(vertex)
 
-    remove lowest conflict branch
+Reverse the ordering
 
-    append to merge order
+---
 
-    update adjacent vertices
+DFS(vertex)
 
-    insert newly available branches
+    mark vertex as in-stack
+
+    mark vertex as visited
+
+    for every adjacent vertex
+
+        if adjacent is in-stack
+
+            cycle detected
+
+        if adjacent is not visited
+
+            DFS(adjacent)
+
+    remove vertex from in-stack
+
+    append vertex to ordering
 ```
 
-This strategy attempts to postpone highly conflicting branches until their dependencies have already been merged.
-
-Although the algorithm performs additional priority queue operations, it often generates merge sequences with lower overall conflict scores.
+Unlike Kahn's Algorithm, DFS does not require computing in-degrees. Instead, it relies on the recursive call stack to ensure that every dependency is processed before the current vertex is finalized.
 
 ---
 
@@ -731,14 +729,9 @@ The score is calculated using repository metadata.
 
 The proposed heuristic is
 
-$begin:math:display$
-ConflictScore \=
-0\.5F
-\+
-0\.3L
-\+
-0\.2D
-$end:math:display$
+```text
+ConflictScore = 0.5F + 0.3L + 0.2D
+```
 
 where
 
@@ -804,10 +797,10 @@ Displays
 
 Displays
 
-| Algorithm   | Runtime | Conflict Score |
-| ----------- | ------- | -------------- |
-| Topological | 8 ms    | 41             |
-| Greedy      | 12 ms   | 27             |
+| Algorithm | Runtime | Conflict Score |
+| --------- | ------- | -------------- |
+| Kahn      | 8 ms    | 41             |
+| DFS       | 12 ms   | 38             |
 
 The dashboard enables users to visually compare the performance of both algorithms on the same repository.
 
@@ -933,15 +926,15 @@ This process continues until no vertices remain.
 
 Since every edge is removed exactly once and every dependency is resolved before its dependent vertex is processed, every edge
 
-$begin:math:display$
-u \\rightarrow v
-$end:math:display$
+```
+u → v
+```
 
 satisfies
 
-$begin:math:display$
-u \\text\{ appears before \} v
-$end:math:display$
+```
+u appears before v
+```
 
 in the final ordering.
 
@@ -993,9 +986,9 @@ Consequently,
 
 if
 
-$begin:math:display$
-u \\rightarrow v
-$end:math:display$
+```
+u → v
+```
 
 then
 
@@ -1026,9 +1019,9 @@ Although both algorithms may generate different merge orders, every produced ord
 
 For every dependency
 
-$begin:math:display$
-u \\rightarrow v
-$end:math:display$
+```
+u → v
+```
 
 u always appears before v.
 
@@ -1054,11 +1047,7 @@ The algorithm performs four major operations.
 
 Every edge is visited exactly once.
 
-Complexity
-
-$begin:math:display$
-O\(E\)
-$end:math:display$
+Complexity: O(E)
 
 ---
 
@@ -1066,11 +1055,7 @@ $end:math:display$
 
 Every vertex is inserted once.
 
-Complexity
-
-$begin:math:display$
-O\(V\)
-$end:math:display$
+Complexity: O(V)
 
 ---
 
@@ -1078,11 +1063,7 @@ $end:math:display$
 
 Every vertex leaves the queue exactly once.
 
-Complexity
-
-$begin:math:display$
-O\(V\)
-$end:math:display$
+Complexity: O(V)
 
 ---
 
@@ -1090,17 +1071,13 @@ $end:math:display$
 
 Every edge is processed once.
 
-Complexity
-
-$begin:math:display$
-O\(E\)
-$end:math:display$
+Complexity: O(E)
 
 Therefore
 
-$begin:math:display$
-T\(V\,E\)\=O\(V\+E\)
-$end:math:display$
+```text
+T(V, E) = O(V + E)
+```
 
 ---
 
@@ -1112,11 +1089,7 @@ The algorithm stores
 - queue
 - in-degree array
 
-Total memory
-
-$begin:math:display$
-O\(V\+E\)
-$end:math:display$
+Total memory: O(V + E)
 
 ---
 
@@ -1136,9 +1109,9 @@ Each edge is traversed once.
 
 Therefore
 
-$begin:math:display$
-T\(V\,E\)\=O\(V\+E\)
-$end:math:display$
+```text
+T(V, E) = O(V + E)
+```
 
 ---
 
@@ -1151,11 +1124,7 @@ Memory consists of
 - visited array
 - ordering stack
 
-Overall
-
-$begin:math:display$
-O\(V\+E\)
-$end:math:display$
+Overall: O(V + E)
 
 ---
 
@@ -1296,11 +1265,7 @@ These results indicate that traversal order can influence the estimated merge co
 
 The experimental results closely match the theoretical complexity analysis.
 
-Both algorithms demonstrate approximately linear growth with respect to the number of vertices and edges, confirming the expected time complexity of
-
-$begin:math:display$
-O\(V\+E\)
-$end:math:display$
+Both algorithms demonstrate approximately linear growth with respect to the number of vertices and edges, confirming the expected time complexity of O(V + E).
 
 Minor deviations occur for smaller repositories because fixed initialization costs represent a larger proportion of total execution time. As the repository size increases, the runtime curves become increasingly linear.
 
