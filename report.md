@@ -661,6 +661,74 @@ while queue not empty
             insert into queue
 ```
 
+### Worked Example
+
+Consider the following dependency graph.
+
+```text
+        main
+       /    \
+      v      v
+  feature-   feature-
+    auth     profile
+      |
+      v
+  feature-
+    login
+```
+
+Step 0: Compute in-degrees.
+
+```text
+Branch           | In-degree
+-----------------+----------
+main             | 0
+feature-auth     | 1
+feature-profile  | 1
+feature-login    | 1
+
+Queue: [main]                             Result: []
+```
+
+Step 1: Remove "main" from queue, decrease neighbors' in-degree.
+
+```text
+Branch           | In-degree
+-----------------+----------
+feature-auth     | 0  (was 1)
+feature-profile  | 0  (was 1)
+feature-login    | 1
+
+Queue: [feature-auth, feature-profile]    Result: [main]
+```
+
+Step 2: Remove "feature-auth", decrease neighbors' in-degree.
+
+```text
+Branch           | In-degree
+-----------------+----------
+feature-profile  | 0
+feature-login    | 0  (was 1)
+
+Queue: [feature-profile, feature-login]   Result: [main, feature-auth]
+```
+
+Step 3: Remove "feature-profile" (no neighbors).
+
+```text
+Queue: [feature-login]                    Result: [main, feature-auth, feature-profile]
+```
+
+Step 4: Remove "feature-login" (no neighbors).
+
+```text
+Queue: []                                 Result: [main, feature-auth, feature-profile, feature-login]
+```
+
+Final merge order: main → feature-auth → feature-profile → feature-login.
+
+Every branch appears after all of its prerequisites.
+
 Cycle Detection
 
 If the total number of processed vertices is smaller than the total number of branches, the graph contains a cycle.
@@ -718,6 +786,68 @@ DFS(vertex)
 ```
 
 Unlike Kahn's Algorithm, DFS does not require computing in-degrees. Instead, it relies on the recursive call stack to ensure that every dependency is processed before the current vertex is finalized.
+
+### Worked Example
+
+Using the same dependency graph.
+
+```text
+        main
+       /    \
+      v      v
+  feature-   feature-
+    auth     profile
+      |
+      v
+  feature-
+    login
+```
+
+Step 0: Start DFS from "main" (unvisited).
+
+```text
+Visiting: main
+|
+|-- DFS into feature-auth (unvisited)
+|     |
+|     +-- DFS into feature-login (unvisited)
+|           |
+|           +-- No unvisited neighbors
+|               ADD "feature-login" to stack     stack: [feature-login]
+|
+|     +-- All neighbors done
+|         ADD "feature-auth" to stack            stack: [feature-login, feature-auth]
+|
+|-- DFS into feature-profile (unvisited)
+|     |
+|     +-- No unvisited neighbors
+|         ADD "feature-profile" to stack         stack: [feature-login, feature-auth, feature-profile]
+|
++-- All neighbors done
+    ADD "main" to stack                          stack: [feature-login, feature-auth, feature-profile, main]
+```
+
+Step 1: Reverse the stack.
+
+```text
+Before: [feature-login, feature-auth, feature-profile, main]
+After:  [main, feature-profile, feature-auth, feature-login]
+```
+
+Final merge order: main → feature-profile → feature-auth → feature-login.
+
+Every branch appears after all of its prerequisites.
+
+### Comparison of Results
+
+Both algorithms produce valid orderings but differ in how they order independent branches.
+
+```text
+Kahn:  main -> feature-auth    -> feature-profile -> feature-login
+DFS:   main -> feature-profile -> feature-auth    -> feature-login
+```
+
+Since feature-auth and feature-profile have no dependency between them, either ordering is valid.
 
 ---
 
